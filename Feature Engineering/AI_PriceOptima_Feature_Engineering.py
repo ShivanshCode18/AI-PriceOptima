@@ -2,7 +2,10 @@
 import pandas as pd
 
 #Load the Cleaned Dataset
-df = pd.read_csv(r"D:\Infosys Datasets\clean_dynamic_pricing_dataset.csv")
+import os
+base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+clean_data_path = os.path.join(base_dir, "Data", "clean_dynamic_pricing_dataset.csv")
+df = pd.read_csv(clean_data_path)
 
 #Profit Margin
 df["profit_margin"] = df["price"] - df["cost"]
@@ -20,7 +23,7 @@ df["Inventory_pressure"] = df["units_sold"] / (df["inventory_level"] + 1)
 df["competitor_gap"] = df["price"] - df["competitor_pricing"]
 
 #Discounted Price
-df["discounted_price"] = df["price"] * (1 - df["discount"])
+df["discounted_price"] = df["price"] * (1 - 0.10 * df["discount"])
 
 #Revenue Calculation 
 df["revenue"] = df["units_sold"] * df["discounted_price"]
@@ -44,5 +47,6 @@ df["month"] = df["date"].dt.month
 df["is_weekend"] = df["day_of_week"].isin([5,6]).astype(int)
 
 #Save the Dataset
-df.to_csv("feature_engineered_dataset.csv", index=False)
+out_path = os.path.join(base_dir, "Feature Engineering", "feature_engineered_dataset.csv")
+df.to_csv(out_path, index=False)
 print("Dataset Saved")

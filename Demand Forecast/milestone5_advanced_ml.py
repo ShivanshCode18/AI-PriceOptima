@@ -53,8 +53,8 @@ class AdvancedMLTrainer:
             "min_profit_margin": 1.15,
             "price_band_lower": 0.75,
             "price_band_upper": 1.25,
-            "export_model_path": "../app/models/xgboost_model.pkl",
-            "export_meta_path": "../app/models/model_metadata.json"
+            "export_model_path": "app/models/xgboost_model.pkl",
+            "export_meta_path": "app/models/model_metadata.json"
         }
         
         # State Data
@@ -208,6 +208,10 @@ class AdvancedMLTrainer:
         print("  EXPLAINABILITY: SHAP VALUES")
         print("\u2500" * 65)
         
+        if not HAS_SHAP:
+            print("⚠️ SHAP explainability skipped: shap package not installed.")
+            return self
+        
         sample_idx = np.random.choice(len(self.X_test), size=min(500, len(self.X_test)), replace=False)
         X_shap = self.X_test.iloc[sample_idx]
 
@@ -268,6 +272,32 @@ class AdvancedMLTrainer:
         print(f"  Test Static Revenue : \u20B9{self.static_revenue:>15,.2f}")
         print(f"  Test ML Revenue     : \u20B9{self.ml_revenue:>15,.2f}")
         print(f"  ML Lift Profile     : {ml_lift_vs_static:>+.2f}%")
+
+        # Full Dataset Simulation for complete dashboard comparison
+        print("  Running batch simulation on full dataset...")
+        revenue_matrix_full = np.zeros((len(self.df), len(multipliers)))
+        X_full_arr = self.X_full.values.copy()
+        cost_arr_full = self.df["cost"].values
+
+        for j, mult in enumerate(multipliers):
+            X_cand = X_full_arr.copy()
+            X_cand[:, price_col_idx] = X_full_arr[:, price_col_idx] * mult
+            pred_demand = np.maximum(self.best_model.predict(X_cand), 0)
+            cand_price = X_full_arr[:, price_col_idx] * mult
+            valid_mask = cand_price >= cost_arr_full * self.config["min_profit_margin"]
+            revenue_matrix_full[:, j] = np.where(valid_mask, pred_demand * cand_price, 0)
+
+        best_mult_idx_full = np.argmax(revenue_matrix_full, axis=1)
+        best_mults_full = multipliers[best_mult_idx_full]
+
+        self.df["ml_price"] = np.round(self.df["price"].values * best_mults_full, 2)
+        self.df["ml_revenue"] = self.df["ml_price"] * self.df["units_sold"]
+
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        ml_out_path = os.path.join(base_dir, "Outputs", "milestone5_output.csv")
+        self.df.to_csv(ml_out_path, index=False)
+        print(f"✅ Full ML simulation results saved: {ml_out_path}")
+
         return self
 
     def export_artifacts(self, viz_name="milestone5_advanced_results.png"):
@@ -292,8 +322,43 @@ class AdvancedMLTrainer:
             "r2": float(self.metrics[self.best_model_name]["r2"]),
             "training_date": datetime.now().isoformat()[:10],
             "feature_count": int(self.X_train.shape[1]),
-            "version": "1.0-advanced"
+            "version": "1.0-advanced",
+            "shap_importances": [],
+            "optuna_trials": []
         }
+
+        if hasattr(self, "shap_values") and self.shap_values is not None:
+            try:
+                mean_shap = np.abs(self.shap_values.values).mean(axis=0)
+                importances = []
+                for f, val in zip(self.X_shap_cache.columns, mean_shap):
+                    importances.append({"feature": str(f), "importance": float(val)})
+                metadata["shap_importances"] = sorted(importances, key=lambda x: x["importance"], reverse=True)
+            except Exception as e:
+                print(f"[WARNING] Error serializing SHAP values: {e}")
+        elif hasattr(self, "best_model") and self.best_model is not None:
+            try:
+                if hasattr(self.best_model, "feature_importances_"):
+                    importances = []
+                    for f, val in zip(self.X_train.columns, self.best_model.feature_importances_):
+                        importances.append({"feature": str(f), "importance": float(val)})
+                    metadata["shap_importances"] = sorted(importances, key=lambda x: x["importance"], reverse=True)
+            except Exception as e:
+                print(f"[WARNING] Error serializing feature importances: {e}")
+
+        if hasattr(self, "study") and self.study is not None:
+            try:
+                trials = []
+                for t in self.study.trials:
+                    if t.value is not None:
+                        trials.append({
+                            "number": int(t.number),
+                            "value": float(t.value),
+                            "params": {k: (float(v) if isinstance(v, (int, float)) else str(v)) for k, v in t.params.items()}
+                        })
+                metadata["optuna_trials"] = trials
+            except Exception as e:
+                print(f"[WARNING] Error serializing Optuna trials: {e}")
         
         with open(self.config["export_meta_path"], 'w') as f:
             json.dump(metadata, f, indent=4)
